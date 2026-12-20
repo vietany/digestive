@@ -66,7 +66,7 @@
     background:rgba(241,247,246,.95); text-align:center; font-size:28px; color:var(--warn); }
 
   aside { width:100%; height:44%; background:var(--panel); overflow-y:auto; }
-  @media (min-width:900px) { aside { width:320px; height:auto; flex-shrink:0; box-shadow:-2px 0 8px rgba(0,0,0,.05); } }
+  @media (min-width:900px) { aside { width:fit-content; max-width:45vw; height:auto; flex-shrink:0; box-shadow:-2px 0 8px rgba(0,0,0,.05); } }
   .block { padding:16px 18px; border-bottom:1px solid #e3efed; }
   .block-h { font-size:26px; font-weight:800; color:var(--accent-d); margin-bottom:10px; }
   .note { margin:0 0 12px; font-size:26px; color:var(--muted); line-height:1.5; }
@@ -130,6 +130,13 @@
   #ld-fill { height:100%; width:0; background:linear-gradient(90deg,#2dd4bf,var(--accent)); border-radius:999px; transition:width .2s linear; }
   #ld-fill.indet { position:absolute; left:0; width:40%; transition:none; animation:indet 1.2s ease-in-out infinite; }
   @keyframes indet { 0% { transform:translateX(-100%); } 100% { transform:translateX(250%); } }
+  .vocab-body { max-height:none; overflow:hidden; padding:0; }
+  .vocab-item { padding:10px 0; border-bottom:1px solid #e3efed; }
+  .vocab-item:last-child { border-bottom:0; }
+  .vi-line { font-size:24px; font-weight:700; color:var(--ink); overflow-wrap:anywhere; }
+  .en-line { display:flex; align-items:center; justify-content:space-between; gap:8px; font-size:22px; font-weight:600; color:var(--accent-d); margin-top:4px; }
+  .en-text { flex:1; min-width:0; overflow-wrap:anywhere; }
+  .en-line .speak { flex-shrink:0; margin-left:0; }
 </style>
 </head>
 <body>
@@ -168,15 +175,6 @@
     </div>
 
 
-    <div id="vocab">
-      <div class="vocab-head">
-        <span>Từ vựng</span>
-        <button class="vocab-toggle" id="btn-vocab" type="button" aria-label="Thu/mở bảng">
-          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><path d="M6 9l6 6 6-6"/></svg>
-        </button>
-      </div>
-      <div class="vocab-body" id="vocab-body"></div>
-    </div>
 
     <div id="focus-card" hidden>
       <div id="fc-vi"></div>
@@ -194,6 +192,11 @@
     <div class="block">
       <div class="block-h">Nhãn bộ phận</div>
       <div id="chips"></div>
+    </div>
+
+    <div class="block gone" id="vocab-block">
+      <div class="block-h">Từ vựng</div>
+      <div id="vocab-body"></div>
     </div>
 
     <div class="block gone" id="progress-block">
@@ -532,6 +535,7 @@ function fillSlot(id) {
   updateProgress();
   setStatus(`Đã điền: ${byId[id].vi}`, 'ok');
   lastFilled = id;
+  addVocab(id);
   answerSequence(id);
 }
 
@@ -580,7 +584,6 @@ async function nextQuestion() {
   const prev = lastFilled;
   slotEls[prev].classList.remove('active');
   await new Promise(r => setTimeout(r, 400));
-  addVocab(prev);
   quizIdx++;
   if (quizIdx < N) {
     setScene('zoom-next');
@@ -653,10 +656,6 @@ function finishQuiz() {
 }
 $('fc-next').addEventListener('click', closeCard);
 $('fc-speak').addEventListener('click', () => speakEnglish(byId[lastFilled].en));
-$('btn-vocab').addEventListener('click', () => {
-  const box = $('vocab');
-  const collapsed = box.classList.toggle('collapsed');
-});
 
 let enVoice = null;
 function pickVoice() {
@@ -715,16 +714,17 @@ function typeInto(el, text, delay) {
 }
 function addVocab(id) {
   const o = byId[id];
+  $('vocab-block').classList.remove('gone');
   const item = document.createElement('div');
   item.className = 'vocab-item';
-  item.innerHTML = '<span class="en"></span><button class="speak" type="button" aria-label="Phát âm">🔊</button> <span class="vi"></span>';
-  item.querySelector('.speak').addEventListener('click', () => speakEnglish(o.en));
+  item.innerHTML = '<div class="vi-line"></div><div class="en-line"><span class="en-text"></span><button class="speak" type="button" aria-label="Phát âm">🔊</button></div>';
   $('vocab-body').appendChild(item);
-  const en = item.querySelector('.en');
-  const vi = item.querySelector('.vi');
+  const vi = item.querySelector('.vi-line');
+  const en = item.querySelector('.en-text');
+  item.querySelector('.speak').addEventListener('click', () => speakEnglish(o.en));
   vocabQueue = vocabQueue
+    .then(() => typeInto(vi, o.vi, 80))
     .then(() => typeInto(en, o.en, 110))
-    .then(() => typeInto(vi, '· ' + o.vi, 80))
     .then(() => { $('vocab-body').scrollTop = $('vocab-body').scrollHeight; });
 }
 
@@ -749,7 +749,8 @@ function updateProgress() {
 function resetGame() {
   setScene('reset');
   split = false;
-  document.querySelectorAll('aside .block:not(#progress-block)').forEach(b => b.classList.remove('gone'));
+  document.querySelectorAll('aside .block:not(#progress-block):not(#vocab-block)').forEach(b => b.classList.remove('gone'));
+  $('vocab-block').classList.add('gone');
   if (focusOpen) {
     focusOpen = false;
     setFocusMode(false);
