@@ -49,7 +49,7 @@
   .hint-bottom { position:absolute; bottom:12px; left:50%; transform:translateX(-50%); z-index:5; background:var(--panel); border-radius:999px;
     padding:6px 14px; font-size:24px; color:var(--muted); box-shadow:0 2px 6px rgba(0,0,0,.08); white-space:nowrap; }
 
-  #focus-card { position:absolute; bottom:56px; left:50%; transform:translateX(-50%); z-index:7; min-width:260px;
+  #focus-card { position:absolute; bottom:24px; right:24px; z-index:7; min-width:260px;
     background:var(--panel); border-radius:16px; padding:16px 22px; box-shadow:0 10px 28px rgba(15,118,110,.22); text-align:center; }
   #focus-card[hidden] { display:none; }
   #fc-vi { font-size:44px; font-weight:800; color:var(--accent-d); }
@@ -657,13 +657,37 @@ $('btn-vocab').addEventListener('click', () => {
   const collapsed = box.classList.toggle('collapsed');
 });
 
+let enVoice = null;
+function pickVoice() {
+  const vs = speechSynthesis.getVoices();
+  enVoice = vs.find(v => v.lang === 'en-US') || vs.find(v => v.lang && v.lang.startsWith('en')) || null;
+}
 function speakEnglish(text) {
   if (!('speechSynthesis' in window)) return;
-  window.speechSynthesis.cancel();
-  const u = new SpeechSynthesisUtterance(text);
-  u.lang = 'en-US';
-  u.rate = 0.9;
-  window.speechSynthesis.speak(u);
+  const doSpeak = () => {
+    speechSynthesis.cancel();
+    const u = new SpeechSynthesisUtterance(text);
+    u.lang = 'en-US';
+    u.rate = 0.9;
+    if (enVoice) u.voice = enVoice;
+    speechSynthesis.speak(u);
+  };
+  if (speechSynthesis.getVoices().length === 0) {
+    // Lần đầu danh sách giọng chưa sẵn sàng: đợi rồi mới đọc
+    speechSynthesis.onvoiceschanged = () => { pickVoice(); doSpeak(); speechSynthesis.onvoiceschanged = pickVoice; };
+  } else {
+    doSpeak();
+  }
+}
+if ('speechSynthesis' in window) {
+  pickVoice();
+  speechSynthesis.onvoiceschanged = pickVoice;
+  // Thao tác đầu tiên của người dùng sẽ mở khóa khả năng phát tiếng của trình duyệt
+  document.addEventListener('pointerdown', () => {
+    const u = new SpeechSynthesisUtterance(' ');
+    u.volume = 0;
+    speechSynthesis.speak(u);
+  }, { once: true });
 }
 
 /* ===== TỪ VỰNG GÕ CHỮ (chỉ hiện các bộ phận đã điền đúng) ===== */
