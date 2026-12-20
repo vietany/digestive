@@ -66,11 +66,11 @@
     background:rgba(241,247,246,.95); text-align:center; font-size:28px; color:var(--warn); }
 
   aside { width:100%; height:44%; background:var(--panel); overflow-y:auto; }
-  @media (min-width:900px) { aside { width:420px; height:auto; flex-shrink:0; box-shadow:-2px 0 8px rgba(0,0,0,.05); } }
+  @media (min-width:900px) { aside { width:320px; height:auto; flex-shrink:0; box-shadow:-2px 0 8px rgba(0,0,0,.05); } }
   .block { padding:16px 18px; border-bottom:1px solid #e3efed; }
   .block-h { font-size:26px; font-weight:800; color:var(--accent-d); margin-bottom:10px; }
   .note { margin:0 0 12px; font-size:26px; color:var(--muted); line-height:1.5; }
-  #chips { display:flex; flex-wrap:wrap; gap:8px; min-height:44px; }
+  #chips { display:flex; flex-direction:column; align-items:stretch; flex-wrap:nowrap; gap:8px; min-height:44px; }
   .chip { font:inherit; font-size:28px; font-weight:700; padding:8px 14px; background:var(--accent); color:#fff; border:0; border-radius:999px;
     cursor:grab; user-select:none; touch-action:none; box-shadow:0 3px 8px rgba(13,148,136,.3); }
   .chip:hover { background:var(--accent-d); }
@@ -115,18 +115,39 @@
   .vocab-toggle svg { width:28px; height:28px; transition:transform .25s; }
   #vocab.collapsed .vocab-toggle svg { transform:rotate(180deg); }
   .gone { display:none !important; }
+  .chip { white-space:nowrap; text-align:left; }
+  .progress { display:none !important; }
+  /* 5 nút điều khiển: cỡ nhỏ như trước, một hàng */
+  .toolbar { flex-wrap:nowrap; }
+  .toolbar .btn { font-size:13px; padding:7px 12px; white-space:nowrap; }
+  #loading { position:absolute; inset:0; z-index:9; display:flex; flex-direction:column; align-items:center; justify-content:center; gap:20px;
+    background:radial-gradient(circle at 50% 40%, #ffffff 0%, #e6f4f2 100%); transition:opacity .5s ease; }
+  #loading.hide { opacity:0; pointer-events:none; }
+  .spinner { width:72px; height:72px; border:7px solid #cfe9e5; border-top-color:var(--accent); border-radius:50%; animation:spin .9s linear infinite; }
+  @keyframes spin { to { transform:rotate(360deg); } }
+  .ld-text { font-size:26px; font-weight:700; color:var(--accent-d); }
+  .ld-bar { width:min(420px,70%); height:14px; background:#dcece9; border-radius:999px; overflow:hidden; position:relative; }
+  #ld-fill { height:100%; width:0; background:linear-gradient(90deg,#2dd4bf,var(--accent)); border-radius:999px; transition:width .2s linear; }
+  #ld-fill.indet { position:absolute; left:0; width:40%; transition:none; animation:indet 1.2s ease-in-out infinite; }
+  @keyframes indet { 0% { transform:translateX(-100%); } 100% { transform:translateX(250%); } }
 </style>
 </head>
 <body>
 
 <header>
-  <div class="title">Ghép nhãn giải phẫu 3D - Hệ tiêu hóa<small>Digestive system · label the diagram</small></div>
+  <div class="title">Hệ tiêu hoá</div>
   <div class="meta" id="meta-top">Đã điền 0/8</div>
 </header>
 
 <main>
   <section id="viewport">
     <canvas id="three-canvas"></canvas>
+
+    <div id="loading">
+      <div class="spinner"></div>
+      <div class="ld-text" id="ld-text">Đang tải thư viện...</div>
+      <div class="ld-bar"><div id="ld-fill"></div></div>
+    </div>
 
     <svg id="overlay">
       <defs>
@@ -175,7 +196,7 @@
       <div id="chips"></div>
     </div>
 
-    <div class="block">
+    <div class="block gone">
       <div class="block-h">Tiến độ</div>
       <div class="progress"><div id="bar"></div></div>
       <div class="row"><span id="count">0 / 8</span><span id="status"></span></div>
@@ -411,6 +432,14 @@ function layoutSlots() {
     });
   });
 }
+
+function setLoading(pct, text) {
+  $('ld-text').textContent = text;
+  const f = $('ld-fill');
+  if (pct == null) { f.classList.add('indet'); f.style.width = ''; }
+  else { f.classList.remove('indet'); f.style.width = pct + '%'; }
+}
+function hideLoading() { $('loading').classList.add('hide'); }
 
 function renderChips() {
   const chipsEl = $('chips');
@@ -776,10 +805,12 @@ function showFallback(msg) {
 async function init3D() {
   const ok = await loadLibs();
   if (!ok) {
+    hideLoading();
     showFallback('Không tải được Three.js. Kiểm tra kết nối mạng hoặc bật WebGL trên trình duyệt.');
     return;
   }
   const THREE = window.THREE;
+  setLoading(null, 'Đang tải mô hình...');
   const canvas = $('three-canvas');
   const viewport = $('viewport');
 
@@ -835,6 +866,7 @@ async function init3D() {
   loader.load(
     url,
     gltf => {
+      hideLoading();
       if (currentRoot) { scene.remove(currentRoot); currentRoot = null; }
       organMeshes = [];
       Object.keys(organMats).forEach(k => delete organMats[k]);
@@ -962,8 +994,15 @@ async function init3D() {
       };
       if (quizMode) setQuestion();
     },
-    undefined,
-    () => showFallback('Không mở được mô hình. Nếu chạy trên máy, hãy đặt digestive_system.glb cạnh file HTML và mở qua máy chủ cục bộ (ví dụ: python -m http.server), hoặc chọn file .glb bằng nút bên phải.')
+    xhr => {
+      if (xhr.lengthComputable) {
+        const pct = Math.round(xhr.loaded / xhr.total * 100);
+        setLoading(xhr.loaded / xhr.total * 100, `Đang tải mô hình... ${pct}%`);
+      } else {
+        setLoading(null, 'Đang tải mô hình...');
+      }
+    },
+    () => { hideLoading(); showFallback('Không mở được mô hình. Nếu chạy trên máy, hãy đặt digestive_system.glb cạnh file HTML và mở qua máy chủ cục bộ (ví dụ: python -m http.server),.'); }
   );
   }
 
