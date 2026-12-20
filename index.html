@@ -49,7 +49,7 @@
   .hint-bottom { position:absolute; bottom:12px; left:50%; transform:translateX(-50%); z-index:5; background:var(--panel); border-radius:999px;
     padding:6px 14px; font-size:24px; color:var(--muted); box-shadow:0 2px 6px rgba(0,0,0,.08); white-space:nowrap; }
 
-  #focus-card { position:absolute; bottom:24px; right:24px; z-index:7; min-width:260px;
+  #focus-card { position:absolute; top:50%; right:24px; transform:translateY(-50%); z-index:7; min-width:260px;
     background:var(--panel); border-radius:16px; padding:16px 22px; box-shadow:0 10px 28px rgba(15,118,110,.22); text-align:center; }
   #focus-card[hidden] { display:none; }
   #fc-vi { font-size:44px; font-weight:800; color:var(--accent-d); }
@@ -136,7 +136,7 @@
 
 <header>
   <div class="title">Hệ tiêu hoá</div>
-  <div class="meta" id="meta-top">Đã điền 0/8</div>
+  <div class="meta" id="meta-top" style="display:none">Đã điền 0/8</div>
 </header>
 
 <main>
@@ -192,11 +192,11 @@
 
     <aside>
     <div class="block">
-      <div class="block-h">Nhãn tiếng Việt</div>
+      <div class="block-h">Nhãn bộ phận</div>
       <div id="chips"></div>
     </div>
 
-    <div class="block gone">
+    <div class="block gone" id="progress-block">
       <div class="block-h">Tiến độ</div>
       <div class="progress"><div id="bar"></div></div>
       <div class="row"><span id="count">0 / 8</span><span id="status"></span></div>
@@ -521,6 +521,7 @@ function endDrag() {
 
 /* ===== ĐIỀN Ô ===== */
 function fillSlot(id) {
+  primeSpeech();
   placed.add(id);
   const slot = slotEls[id];
   slot.classList.add('filled');
@@ -662,15 +663,24 @@ function pickVoice() {
   const vs = speechSynthesis.getVoices();
   enVoice = vs.find(v => v.lang === 'en-US') || vs.find(v => v.lang && v.lang.startsWith('en')) || null;
 }
+function primeSpeech() {
+  if (!('speechSynthesis' in window)) return;
+  const u = new SpeechSynthesisUtterance(' ');
+  u.volume = 0;
+  speechSynthesis.speak(u);
+}
 function speakEnglish(text) {
   if (!('speechSynthesis' in window)) return;
   const doSpeak = () => {
     speechSynthesis.cancel();
-    const u = new SpeechSynthesisUtterance(text);
-    u.lang = 'en-US';
-    u.rate = 0.9;
-    if (enVoice) u.voice = enVoice;
-    speechSynthesis.speak(u);
+    setTimeout(() => {
+      const u = new SpeechSynthesisUtterance(text);
+      u.lang = 'en-US';
+      u.rate = 0.9;
+      if (enVoice) u.voice = enVoice;
+      u.onerror = e => console.warn('Lỗi đọc tiếng Anh:', e.error);
+      speechSynthesis.speak(u);
+    }, 80);
   };
   if (speechSynthesis.getVoices().length === 0) {
     // Lần đầu danh sách giọng chưa sẵn sàng: đợi rồi mới đọc
@@ -739,7 +749,7 @@ function updateProgress() {
 function resetGame() {
   setScene('reset');
   split = false;
-  document.querySelectorAll('aside .block').forEach(b => b.classList.remove('gone'));
+  document.querySelectorAll('aside .block:not(#progress-block)').forEach(b => b.classList.remove('gone'));
   if (focusOpen) {
     focusOpen = false;
     setFocusMode(false);
