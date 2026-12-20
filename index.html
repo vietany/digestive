@@ -1,0 +1,1082 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>Ghép nhãn giải phẫu 3D - Hệ tiêu hóa</title>
+<style>
+  :root { --bg:#f1f7f6; --panel:#ffffff; --line:#cfe3e0; --ink:#0f3d3a; --muted:#4b6b68; --accent:#0d9488; --accent-d:#0f766e; --ok:#15803d; --warn:#dc2626; }
+  * { box-sizing:border-box; }
+  html, body { height:100%; margin:0; }
+  body { font-family:system-ui,-apple-system,"Segoe UI",Roboto,sans-serif; color:var(--ink); background:var(--bg);
+    display:flex; flex-direction:column; overflow:hidden; }
+  header { display:flex; align-items:center; justify-content:space-between; gap:12px; padding:12px 18px; background:var(--panel);
+    box-shadow:0 1px 4px rgba(0,0,0,.06); }
+  .title { font-size:40px; font-weight:800; color:var(--accent-d); }
+  .title small { display:block; margin-top:2px; font-size:24px; font-weight:500; color:var(--muted); }
+  .meta { font-size:26px; font-weight:700; color:var(--accent-d); background:#e6f4f2; padding:6px 12px; border-radius:999px; }
+  main { flex:1; min-height:0; display:flex; flex-direction:column; }
+  @media (min-width:900px) { main { flex-direction:row; } }
+
+  #viewport { position:relative; flex:1; min-height:0; overflow:hidden; background:radial-gradient(circle at 50% 40%, #ffffff 0%, #e6f4f2 100%); }
+  #three-canvas { position:absolute; inset:0; width:100%; height:100%; display:block; cursor:grab; }
+  #three-canvas:active { cursor:grabbing; }
+  #overlay { position:absolute; inset:0; width:100%; height:100%; pointer-events:none; z-index:3; overflow:visible; }
+  .arrow { stroke-width:2.2; fill:none; stroke-linecap:round; }
+  .arrow.pending { stroke:#94a3b8; }
+  .arrow.done { stroke:var(--accent); }
+  .arrow-dot { fill:#fff; stroke-width:2; }
+  .arrow-dot.pending { stroke:#94a3b8; }
+  .arrow-dot.done { stroke:var(--accent); }
+
+  #slots { position:absolute; inset:0; z-index:4; pointer-events:none; }
+  #slots .slot { pointer-events:auto; }
+  .slot { position:absolute; width:250px; translate:0 -50%; min-height:40px; padding:6px 10px; display:flex; align-items:center; gap:8px;
+    background:var(--panel); border:2px dashed #7fb8b2; border-radius:12px; font-size:26px; box-shadow:0 2px 6px rgba(0,0,0,.05); transition:left .5s ease,top .5s ease,background .2s,border-color .2s,opacity .5s; }
+  .slot.over { background:#d9f2ef; border-color:var(--accent); }
+  .slot.filled { border:2px solid var(--accent); background:#e6f7f4; }
+  .slot.bad { border-color:var(--warn); animation:shake .35s; }
+  @keyframes shake { 0%,100%{transform:translateX(0)} 25%{transform:translateX(-5px)} 75%{transform:translateX(5px)} }
+  .slot .idx { font-size:22px; font-weight:800; color:var(--accent-d); flex-shrink:0; background:#e6f4f2; border-radius:999px; padding:2px 7px; }
+  .slot .txt { flex:1; min-width:0; font-weight:700; line-height:1.3; }
+  .slot .en { font-size:24px; font-weight:600; color:var(--accent-d); margin-top:1px; }
+
+  .toolbar { position:absolute; top:12px; left:50%; transform:translateX(-50%); display:flex; gap:6px; z-index:5; flex-wrap:wrap; justify-content:center; }
+  .btn { font:inherit; font-size:26px; font-weight:600; padding:7px 12px; border:0; background:var(--panel); color:var(--accent-d);
+    border-radius:999px; cursor:pointer; box-shadow:0 2px 6px rgba(0,0,0,.08); }
+  .btn:hover { background:#e6f4f2; }
+  .btn.active { background:var(--accent); color:#fff; }
+  .hint-bottom { position:absolute; bottom:12px; left:50%; transform:translateX(-50%); z-index:5; background:var(--panel); border-radius:999px;
+    padding:6px 14px; font-size:24px; color:var(--muted); box-shadow:0 2px 6px rgba(0,0,0,.08); white-space:nowrap; }
+
+  #focus-card { position:absolute; bottom:56px; left:50%; transform:translateX(-50%); z-index:7; min-width:260px;
+    background:var(--panel); border-radius:16px; padding:16px 22px; box-shadow:0 10px 28px rgba(15,118,110,.22); text-align:center; }
+  #focus-card[hidden] { display:none; }
+  #fc-vi { font-size:44px; font-weight:800; color:var(--accent-d); }
+  #fc-en { font-size:30px; font-weight:600; color:var(--muted); margin-top:2px; }
+  #fc-next { margin-top:12px; font:inherit; font-size:28px; font-weight:700; padding:9px 22px; border:0; border-radius:999px; background:var(--accent); color:#fff; cursor:pointer; box-shadow:0 4px 10px rgba(13,148,136,.35); }
+  #fc-next:hover { background:var(--accent-d); }
+
+  header, aside, #overlay, #slots, .toolbar, .hint-bottom, #vocab { transition:opacity .4s ease, visibility .4s; }
+  body.focus-mode header, body.focus-mode aside, body.focus-mode #overlay,
+  body.focus-mode #slots, body.focus-mode .toolbar, body.focus-mode .hint-bottom, body.focus-mode #vocab {
+    opacity:0; visibility:hidden; pointer-events:none; }
+
+  #fallback { display:none; position:absolute; inset:0; z-index:6; align-items:center; justify-content:center; padding:20px;
+    background:rgba(241,247,246,.95); text-align:center; font-size:28px; color:var(--warn); }
+
+  aside { width:100%; height:44%; background:var(--panel); overflow-y:auto; }
+  @media (min-width:900px) { aside { width:420px; height:auto; flex-shrink:0; box-shadow:-2px 0 8px rgba(0,0,0,.05); } }
+  .block { padding:16px 18px; border-bottom:1px solid #e3efed; }
+  .block-h { font-size:26px; font-weight:800; color:var(--accent-d); margin-bottom:10px; }
+  .note { margin:0 0 12px; font-size:26px; color:var(--muted); line-height:1.5; }
+  #chips { display:flex; flex-wrap:wrap; gap:8px; min-height:44px; }
+  .chip { font:inherit; font-size:28px; font-weight:700; padding:8px 14px; background:var(--accent); color:#fff; border:0; border-radius:999px;
+    cursor:grab; user-select:none; touch-action:none; box-shadow:0 3px 8px rgba(13,148,136,.3); }
+  .chip:hover { background:var(--accent-d); }
+  .chip.dragging { opacity:.35; }
+  .ghost { position:fixed; z-index:100; pointer-events:none; transform:translate(-50%,-50%); font-size:28px; font-weight:700; padding:8px 14px;
+    border-radius:999px; background:var(--accent-d); color:#fff; box-shadow:0 8px 18px rgba(0,0,0,.2); }
+  .progress { height:10px; background:#dcece9; border-radius:999px; overflow:hidden; margin-bottom:8px; }
+  #bar { height:100%; width:0; background:linear-gradient(90deg,#2dd4bf,var(--accent)); border-radius:999px; transition:width .3s; }
+  .row { display:flex; justify-content:space-between; align-items:center; font-size:26px; gap:8px; }
+  #count { font-weight:800; color:var(--accent-d); }
+  #status { color:var(--muted); text-align:right; min-height:18px; font-weight:600; }
+  #status.ok { color:var(--ok); } #status.warn { color:var(--warn); }
+  .row-btns { display:flex; gap:6px; flex-wrap:wrap; margin-top:12px; }
+  #result-list { margin:0; padding-left:20px; font-size:28px; line-height:1.8; }
+  #result-list strong { color:var(--accent-d); }
+  #result-block[hidden] { display:none; }
+
+  .hint-bottom { top:62px; bottom:auto; }
+  @media (max-width:700px) { .slot { width:180px; } }
+  .slot { min-height:64px; padding:10px 14px; }
+  #vocab { position:absolute; left:12px; top:50%; transform:translateY(-50%); z-index:6; width:min(440px,42%);
+    background:var(--panel); border-radius:20px; box-shadow:0 10px 30px rgba(15,118,110,.2); overflow:hidden; }
+  #vocab[hidden] { display:none; }
+  .vocab-head { display:flex; align-items:center; justify-content:space-between; gap:12px; padding:10px 16px;
+    font-weight:800; color:var(--accent-d); font-size:24px; border-bottom:1px solid #e3efed; }
+  .vocab-head .btn { font-size:24px; padding:2px 18px; }
+  #vocab.collapsed .vocab-body { display:none; }
+  .vocab-body { padding:10px 16px; max-height:30vh; overflow-y:auto; }
+  .vocab-item { font-size:28px; font-weight:700; line-height:1.5; color:var(--ink); }
+  .vocab-item .vi { font-size:22px; font-weight:600; color:var(--muted); }
+  .caret::after { content:'|'; margin-left:2px; color:var(--accent); animation:blink 1s steps(1) infinite; }
+  @keyframes blink { 50% { opacity:0; } }
+
+  .slot.active { border:3px solid var(--accent); box-shadow:0 0 0 6px rgba(13,148,136,.25); }
+  #viewport.quiz .slot:not(.active) { opacity:0; pointer-events:none; }
+  /* Nút phát âm trong bảng từ vựng */
+  .speak { margin-left:8px; border:0; background:#e6f4f2; color:var(--accent-d); border-radius:999px; font-size:22px; padding:2px 12px; cursor:pointer; vertical-align:middle; }
+  .speak:hover { background:#c9ebe6; }
+  /* Nút thu/mở bảng từ vựng */
+  .vocab-toggle { width:52px; height:52px; border:0; border-radius:50%; background:var(--accent); color:#fff; display:flex; align-items:center; justify-content:center; cursor:pointer; box-shadow:0 4px 10px rgba(13,148,136,.35); }
+  .vocab-toggle:hover { background:var(--accent-d); }
+  .vocab-toggle svg { width:28px; height:28px; transition:transform .25s; }
+  #vocab.collapsed .vocab-toggle svg { transform:rotate(180deg); }
+  .gone { display:none !important; }
+</style>
+</head>
+<body>
+
+<header>
+  <div class="title">Ghép nhãn giải phẫu 3D - Hệ tiêu hóa<small>Digestive system · label the diagram</small></div>
+  <div class="meta" id="meta-top">Đã điền 0/8</div>
+</header>
+
+<main>
+  <section id="viewport">
+    <canvas id="three-canvas"></canvas>
+
+    <svg id="overlay">
+      <defs>
+        <marker id="ah-p" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L8,4 L0,8 z" fill="#94a3b8"/></marker>
+        <marker id="ah-d" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L8,4 L0,8 z" fill="#0d9488"/></marker>
+      </defs>
+      <g id="lines"></g>
+    </svg>
+
+    <div id="slots"></div>
+
+    <div class="toolbar">
+      <button class="btn cam-btn active" data-cam="front">Phía trước</button>
+      <button class="btn cam-btn" data-cam="oblique">Hơi nghiêng</button>
+      <button class="btn cam-btn" data-cam="posterior">Từ sau / dưới</button>
+      <button class="btn" id="btn-auto">Tự quay: BẬT</button>
+      <button class="btn" id="btn-reset-view">Đặt lại góc nhìn</button>
+    </div>
+
+
+    <div id="vocab">
+      <div class="vocab-head">
+        <span>Từ vựng</span>
+        <button class="vocab-toggle" id="btn-vocab" type="button" aria-label="Thu/mở bảng">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><path d="M6 9l6 6 6-6"/></svg>
+        </button>
+      </div>
+      <div class="vocab-body" id="vocab-body"></div>
+    </div>
+
+    <div id="focus-card" hidden>
+      <div id="fc-vi"></div>
+      <div id="fc-en"><span id="fc-en-text"></span> <button class="speak" id="fc-speak" type="button" aria-label="Phát âm">🔊</button></div>
+      <button id="fc-next" type="button">Tiếp tục</button>
+    </div>
+
+
+  
+
+    <div id="fallback"></div>
+  </section>
+
+    <aside>
+    <div class="block">
+      <div class="block-h">Nhãn tiếng Việt</div>
+      <div id="chips"></div>
+    </div>
+
+    <div class="block">
+      <div class="block-h">Tiến độ</div>
+      <div class="progress"><div id="bar"></div></div>
+      <div class="row"><span id="count">0 / 8</span><span id="status"></span></div>
+      <div class="row-btns"><button class="btn" id="btn-reset-game">Làm lại từ đầu</button></div>
+    </div>
+
+
+    <div class="block" id="result-block" hidden>
+      <div class="block-h">Thuật ngữ tiếng Anh</div>
+      <ol id="result-list"></ol>
+    </div>
+  </aside>
+</main>
+
+<script>
+/* ===== 6 BỘ PHẬN (chỉ những bộ phận có trong ảnh và xác định được trên mô hình) ===== */
+const ORGANS = [
+  { id: 'mieng',    code: 'M', vi: 'Miệng',      en: 'Mouth',  pick: 'top' },
+  { id: 'gan',      code: 'G', vi: 'Gan',        en: 'Liver' },
+  { id: 'daday',    code: 'D', vi: 'Dạ dày',     en: 'Stomach' },
+  { id: 'ruotnon',  code: 'N', vi: 'Ruột non',   en: 'Small intestine' },
+  { id: 'thucquan', code: 'T', vi: 'Thực quản',  en: 'Esophagus' },
+  { id: 'tuyentuy', code: 'P', vi: 'Tuyến tụy',  en: 'Pancreas' },
+  { id: 'ruotgia',  code: 'R', vi: 'Ruột già',   en: 'Large intestine' },
+  { id: 'hauMon',    code: 'H', vi: 'Hậu môn',    en: 'Anus',   pick: 'bottom' }
+];
+const N = ORGANS.length;
+const byId = Object.fromEntries(ORGANS.map(o => [o.id, o]));
+const byCode = Object.fromEntries(ORGANS.map(o => [o.code, o]));
+
+// Vị trí ô nhãn cố định, từ trên xuống
+const LAYOUT = {
+  L: [],
+  R: ORGANS.map(o => o.id)
+};
+const SIDE = {};
+Object.entries(LAYOUT).forEach(([s, ids]) => ids.forEach(id => { SIDE[id] = s; }));
+
+// Nhãn cho từng tam giác của mô hình, nén theo dạng [mã, số lượng].
+// '-' = phần không gán (ngữ cảnh, không bấm được). Đã tính từ vùng UV của texture.
+const RUNS = ['R',10,'-',22,'H',16,'-',7,'R',1,'-',8,'R',57,'-',1,'R',1,'-',5,'R',2,'-',16,'H',4,'-',13,'R',1,'-',2,'R',22,'-',8,'H',12,'-',10,'R',1,'-',1,'R',10,'-',10,'H',12,'-',8,'R',10,'-',8,'H',4,'-',8,'H',4,'-',4,'R',8,'-',4,'R',4,'-',4,'R',4,'H',8,'-',8,'H',4,'R',8,'H',4,'R',4534,'-',1,'R',1207,'H',68,'-',4,'H',14,'-',1,'H',6,'-',1,'H',16,'-',1,'H',17,'R',76,'-',2640,'N',5024,'-',16,'N',48,'R',16,'N',32,'G',992,'P',640,'T',240,'D',424,'T',8,'D',64,'T',8,'D',8,'T',8,'D',8,'T',8,'D',2,'T',4,'D',6,'T',4,'D',4,'T',4,'D',26,'T',4,'D',12,'T',4,'D',14,'T',4,'D',8,'T',2,'D',4,'T',2,'D',2,'T',4,'D',154,'T',1248,'N',110,'-',48,'N',114,'D',2,'N',2,'D',2,'N',2,'D',2,'N',2,'D',2,'N',2,'D',2,'N',2,'D',2,'N',2,'D',2,'N',2,'D',2,'N',2,'D',2,'N',2,'D',2,'N',2,'D',2,'N',2,'D',2,'N',2,'D',2,'N',2,'D',2,'N',2,'D',2,'N',2,'D',34,'N',50,'T',16,'M',576];
+const LABELS = (() => {
+  const out = [];
+  for (let i = 0; i < RUNS.length; i += 2) {
+    for (let k = 0; k < RUNS[i + 1]; k++) out.push(RUNS[i]);
+  }
+  return out;
+})();
+
+const CAM_PRESETS = {
+  front:     { pos: [0, 0.5, 22],    target: [0, 0.2, 0] },
+  oblique:   { pos: [14, 4, 17],     target: [0, 0.2, 0] },
+  posterior: { pos: [-4, -1, -22],   target: [0, 0.2, 0] }
+};
+
+/* ===== TRẠNG THÁI ===== */
+const placed = new Set();
+let order = [];
+let autoOn = true;
+let anchors = {};
+let organMats = {};
+let organMeshes = [];
+let camRef = null;
+let hoverId = null;
+let drag = null;
+let pick = () => null;
+let focusOpen = false;
+let contextMesh = null;
+let quizMode = false;
+let quizIdx = 0;
+let lastFilled = null;
+function easeInOut(k) { return k < 0.5 ? 2 * k * k : 1 - Math.pow(-2 * k + 2, 2) / 2; }
+function tweenValue(dur, fn) {
+  return new Promise(res => {
+    const t0 = performance.now();
+    (function f() {
+      const k = Math.min(1, (performance.now() - t0) / dur);
+      fn(easeInOut(k));
+      if (k < 1) requestAnimationFrame(f); else res();
+    })();
+  });
+}
+function setDim(v) {
+  organMeshes.forEach(m => { m.material.transparent = v < 1; m.material.opacity = v; });
+  if (contextMesh) { contextMesh.material.transparent = true; contextMesh.material.opacity = 0.3 * v; }
+}
+const QUIZ = ORGANS.map(o => o.id);
+let camHooks = { focus: null, overview: null };
+let busy = false;
+// Kiểm thử độ mượt: ghi lại tọa độ pixel các bộ phận mỗi khung hình (bật bằng ?debug)
+let trace = (location.search.includes('debug')) ? [] : null;
+let traceScene = 'idle';
+function setScene(name) { traceScene = name; }
+// Phân tích vết: đếm các khung có gia tốc pixel vượt ngưỡng, nhóm theo cảnh
+function analyzeTrace(thr = 12) {
+  if (!trace || trace.length < 3) return { ok: true, flags: [], byScene: {} };
+  const flags = [];
+  for (let i = 2; i < trace.length; i++) {
+    const a = trace[i - 2].px, b = trace[i - 1].px, c = trace[i].px;
+    let worst = 0, who = null, step = 0;
+    for (const id in c) {
+      if (!a[id] || !b[id]) continue;
+      const v1 = [b[id][0] - a[id][0], b[id][1] - a[id][1]];
+      const v2 = [c[id][0] - b[id][0], c[id][1] - b[id][1]];
+      const acc = Math.hypot(v2[0] - v1[0], v2[1] - v1[1]);
+      step = Math.max(step, Math.hypot(v2[0], v2[1]));
+      if (acc > worst) { worst = acc; who = id; }
+    }
+    if (worst > thr) flags.push({ frame: i, scene: trace[i].scene, organ: who, jerkPx: +worst.toFixed(1), stepPx: +step.toFixed(1) });
+  }
+  const byScene = {};
+  flags.forEach(f => { byScene[f.scene] = (byScene[f.scene] || 0) + 1; });
+  return { ok: flags.length === 0, flags, byScene };
+}
+window.analyzeTrace = analyzeTrace;
+function recordFrame() {
+  const vr = $('viewport').getBoundingClientRect();
+  const px = {};
+  Object.keys(anchors).forEach(id => {
+    const v = anchors[id].clone().project(camRef);
+    px[id] = [(v.x + 1) / 2 * vr.width, (1 - v.y) / 2 * vr.height];
+  });
+  trace.push({ t: performance.now(), scene: traceScene, px });
+}
+let arrowProg = {};
+let arrowAlpha = {};
+function fadeArrow(id, from, to, dur) {
+  return tweenValue(dur, k => { arrowAlpha[id] = from + (to - from) * k; });
+}
+
+const slotEls = {}, lineEls = {}, dotEls = {};
+const $ = id => document.getElementById(id);
+
+function shuffle(arr) {
+  const a = arr.slice();
+  for (let i = a.length - 1; i > 0; i--) {
+    const j = Math.floor(Math.random() * (i + 1));
+    [a[i], a[j]] = [a[j], a[i]];
+  }
+  return a;
+}
+function setStatus(text, kind = '') { const s = $('status'); s.textContent = text; s.className = kind; }
+
+/* ===== Ô NHÃN VÀ MŨI TÊN ===== */
+function buildSlots() {
+  LAYOUT_ALL().forEach(id => {
+    const idx = ORGANS.findIndex(o => o.id === id) + 1;
+    const el = document.createElement('div');
+    el.className = 'slot';
+    el.dataset.id = id;
+    el.innerHTML = `<span class="idx">${String(idx).padStart(2, '0')}</span><span class="txt"></span>`;
+    $('slots').appendChild(el);
+    slotEls[id] = el;
+  });
+  const lines = $('lines');
+  const NS = 'http://www.w3.org/2000/svg';
+  ORGANS.forEach(o => {
+    const path = document.createElementNS(NS, 'path');
+    path.setAttribute('class', 'arrow pending');
+    path.style.display = 'none';
+    lines.appendChild(path);
+    lineEls[o.id] = path;
+    const dot = document.createElementNS(NS, 'circle');
+    dot.setAttribute('r', '0');
+    dot.setAttribute('class', 'arrow-dot pending');
+    dot.style.display = 'none';
+    lines.appendChild(dot);
+    dotEls[o.id] = dot;
+  });
+  layoutSlots();
+}
+function LAYOUT_ALL() { return ORGANS.map(o => o.id); }
+
+function setArrowState(id, done) {
+  lineEls[id].setAttribute('class', done ? 'arrow done' : 'arrow pending');
+  dotEls[id].setAttribute('class', done ? 'arrow-dot done' : 'arrow-dot pending');
+}
+
+function updateOverlay() {
+  if (!camRef || !Object.keys(anchors).length) return;
+  const vr = $('viewport').getBoundingClientRect();
+  const w = vr.width, h = vr.height;
+  $('overlay').setAttribute('viewBox', `0 0 ${w} ${h}`);
+  ORGANS.forEach(o => {
+    const path = lineEls[o.id], dot = dotEls[o.id];
+    const a = arrowAlpha[o.id] === undefined ? 0 : arrowAlpha[o.id];
+    if ((quizMode && o.id !== QUIZ[quizIdx]) || a <= 0.01) {
+      path.style.display = 'none'; dot.style.display = 'none';
+      return;
+    }
+    const sr = slotEls[o.id].getBoundingClientRect();
+    const sx = SIDE[o.id] === 'L' ? sr.right - vr.left + 4 : sr.left - vr.left - 4;
+    const sy = sr.top + sr.height / 2 - vr.top;
+    const v = anchors[o.id].clone().project(camRef);
+    if (v.z > 1) { path.style.display = 'none'; dot.style.display = 'none'; return; }
+    const tx = (v.x + 1) / 2 * w, ty = (1 - v.y) / 2 * h;
+    const p = arrowProg[o.id] === undefined ? 1 : arrowProg[o.id];
+    // Đường cong nhẹ từ nhãn tới bộ phận
+    const dx = tx - sx, dy = ty - sy, len = Math.hypot(dx, dy) || 1;
+    const cx = (sx + tx) / 2 - (dy / len) * 0.18 * len;
+    const cy = (sy + ty) / 2 + (dx / len) * 0.18 * len;
+    path.setAttribute('d', `M${sx},${sy} Q${cx},${cy} ${tx},${ty}`);
+    const L = path.getTotalLength();
+    path.style.strokeDasharray = L;
+    path.style.strokeDashoffset = L * (1 - p);
+    path.style.opacity = a;
+    path.style.display = '';
+    // Chấm đích chỉ xuất hiện khi nét vẽ gần xong
+    const s = Math.min(1, Math.max(0, (p - 0.85) / 0.15));
+    dot.setAttribute('cx', tx); dot.setAttribute('cy', ty);
+    dot.setAttribute('r', 4 * s);
+    dot.style.opacity = a;
+    dot.style.display = '';
+  });
+}
+
+/* ===== CHIP, KÉO THẢ ===== */
+// Bố cục nhãn: trong lúc hỏi thì ô đang hỏi nằm giữa chiều dọc (bên phải);
+// sau khi trả lời hết thì chia 4 nhãn trái, 4 nhãn phải
+let split = false;
+function layoutSlots() {
+  const groups = split
+    ? { L: ORGANS.slice(0, 4), R: ORGANS.slice(4) }
+    : { L: [], R: ORGANS };
+  ['L', 'R'].forEach(side => {
+    const list = groups[side];
+    list.forEach((o, i) => {
+      const el = slotEls[o.id];
+      SIDE[o.id] = side;
+      const active = quizMode && o.id === QUIZ[quizIdx];
+      el.style.left = side === 'L' ? '12px' : 'calc(100% - 262px)';
+      el.style.top = active ? '50%' : `calc(70px + (100% - 134px) * ${(i + 0.5) / list.length})`;
+    });
+  });
+}
+
+function renderChips() {
+  const chipsEl = $('chips');
+  chipsEl.innerHTML = '';
+  order.filter(id => !placed.has(id)).forEach(id => {
+    const b = document.createElement('button');
+    b.className = 'chip';
+    b.type = 'button';
+    b.textContent = byId[id].vi;
+    b.dataset.id = id;
+    b.addEventListener('pointerdown', startDrag);
+    chipsEl.appendChild(b);
+  });
+}
+
+function startDrag(e) {
+  if (focusOpen || busy) return;
+  e.preventDefault();
+  const chip = e.currentTarget;
+  const ghost = document.createElement('div');
+  ghost.className = 'ghost';
+  ghost.textContent = byId[chip.dataset.id].vi;
+  document.body.appendChild(ghost);
+  chip.classList.add('dragging');
+  drag = { id: chip.dataset.id, chip, ghost, over: null };
+  moveGhost(e);
+  window.addEventListener('pointermove', onMove);
+  window.addEventListener('pointerup', onUp);
+  window.addEventListener('pointercancel', endDrag);
+}
+function moveGhost(e) { drag.ghost.style.left = e.clientX + 'px'; drag.ghost.style.top = e.clientY + 'px'; }
+
+function slotAt(x, y) {
+  const el = document.elementFromPoint(x, y);
+  const slot = el && el.closest ? el.closest('.slot') : null;
+  return slot && !slot.classList.contains('filled') ? slot : null;
+}
+
+function onMove(e) {
+  if (!drag) return;
+  moveGhost(e);
+  const slot = slotAt(e.clientX, e.clientY);
+  if (drag.over && drag.over !== slot) drag.over.classList.remove('over');
+  if (slot) slot.classList.add('over');
+  drag.over = slot;
+  drag.ghost.style.background = slot ? '#2b7a4b' : '';
+  setOrganHover(slot ? slot.dataset.id : null);
+}
+
+function onUp(e) {
+  if (!drag) return;
+  const slot = slotAt(e.clientX, e.clientY);
+  const chipId = drag.id;
+  endDrag();
+  if (!slot) { setStatus('Thả nhãn vào một ô trống', ''); return; }
+  if (quizMode && slot.dataset.id === chipId && chipId === QUIZ[quizIdx]) {
+    fillSlot(chipId);
+  } else {
+    slot.classList.remove('bad');
+    void slot.offsetWidth;
+    slot.classList.add('bad');
+    setTimeout(() => slot.classList.remove('bad'), 400);
+    setStatus('Chưa đúng, thử ô khác', 'warn');
+  }
+}
+
+function endDrag() {
+  if (drag) {
+    drag.ghost.remove();
+    drag.chip.classList.remove('dragging');
+    if (drag.over) drag.over.classList.remove('over');
+  }
+  drag = null;
+  setOrganHover(null);
+  window.removeEventListener('pointermove', onMove);
+  window.removeEventListener('pointerup', onUp);
+  window.removeEventListener('pointercancel', endDrag);
+}
+
+/* ===== ĐIỀN Ô ===== */
+function fillSlot(id) {
+  placed.add(id);
+  const slot = slotEls[id];
+  slot.classList.add('filled');
+  slot.querySelector('.txt').textContent = byId[id].vi;
+  setArrowState(id, true);
+  flashOrgan(id);
+  renderChips();
+  updateProgress();
+  setStatus(`Đã điền: ${byId[id].vi}`, 'ok');
+  lastFilled = id;
+  answerSequence(id);
+}
+
+/* ===== THẺ THÔNG TIN SAU KHI ĐIỀN ĐÚNG ===== */
+// Khi phóng to: chỉ giữ bộ phận đang chọn, ẩn các bộ phận khác và phần ngữ cảnh
+function fadeMesh(m, from, to, dur, done) {
+  m.material.transparent = true;
+  return tweenValue(dur, k => { m.material.opacity = from + (to - from) * k; }).then(() => { if (done) done(); });
+}
+function isolateOrgan(id) {
+  organMeshes.forEach(m => {
+    if (m.userData.organId === id) {
+      fadeMesh(m, m.material.opacity, 1, 300);
+    } else {
+      fadeMesh(m, m.material.opacity, 0, 350, () => { m.visible = false; });
+    }
+  });
+  if (contextMesh) fadeMesh(contextMesh, contextMesh.material.opacity, 0, 350, () => { contextMesh.visible = false; });
+}
+function showAllOrgans() {
+  organMeshes.forEach(m => {
+    m.visible = true;
+    fadeMesh(m, m.material.opacity, 1, 350, () => { m.material.transparent = false; });
+  });
+  if (contextMesh) {
+    contextMesh.visible = true;
+    fadeMesh(contextMesh, contextMesh.material.opacity, 0.3, 350);
+  }
+}
+
+async function answerSequence(id) {
+  busy = true;
+  setScene('dim');
+  fadeArrow(id, 1, 0, 300);
+  await tweenValue(400, k => setDim(1 - 0.5 * k));
+  setScene('zoom-in');
+  if (camHooks.focus) await camHooks.focus(id);
+  setScene('card');
+  speakEnglish(byId[id].en);
+  busy = false;
+  openCard(id);
+}
+
+async function nextQuestion() {
+  setScene('fade-label');
+  const prev = lastFilled;
+  slotEls[prev].classList.remove('active');
+  await new Promise(r => setTimeout(r, 400));
+  addVocab(prev);
+  quizIdx++;
+  if (quizIdx < N) {
+    setScene('zoom-next');
+    if (camHooks.zoomArea) await camHooks.zoomArea(QUIZ[quizIdx]);
+    activateQuestion();
+  } else {
+    finishQuiz();
+  }
+  busy = false;
+}
+
+function activateQuestion() {
+  setScene('draw-arrow');
+  const id = QUIZ[quizIdx];
+  QUIZ.forEach(x => slotEls[x].classList.toggle('active', x === id));
+  $('viewport').classList.add('quiz');
+  layoutSlots();
+  arrowProg[id] = 0;
+  arrowAlpha[id] = 0;
+  setTimeout(() => {
+    arrowAlpha[id] = 1;
+    tweenValue(450, k => { arrowProg[id] = k; });
+  }, 150);
+}
+
+function setFocusMode(on) {
+  document.body.classList.toggle('focus-mode', on);
+  setTimeout(() => window.dispatchEvent(new Event('resize')), 0);
+}
+
+function openCard(id) {
+  focusOpen = true;
+  setFocusMode(true);
+  isolateOrgan(id);
+  $('fc-vi').textContent = byId[id].vi;
+  $('fc-en-text').textContent = byId[id].en;
+  $('focus-card').hidden = false;
+}
+
+function closeCard() {
+  if (!focusOpen || busy) return;
+  busy = true;
+  setScene('card-close');
+  focusOpen = false;
+  setFocusMode(false);
+  showAllOrgans();
+  $('focus-card').hidden = true;
+  nextQuestion();
+}
+
+function setQuestion() {
+  if (quizIdx >= N) return;
+  const p = camHooks.zoomArea ? camHooks.zoomArea(QUIZ[quizIdx]) : Promise.resolve();
+  p.then(activateQuestion);
+}
+
+function finishQuiz() {
+  setScene('finish');
+  quizMode = false;
+  $('viewport').classList.remove('quiz');
+  QUIZ.forEach(id => slotEls[id].classList.remove('active'));
+  split = true;
+  layoutSlots();
+  document.querySelectorAll('aside .block').forEach(b => { if (b.id !== 'result-block') b.classList.add('gone'); });
+  Object.keys(arrowProg).forEach(k => delete arrowProg[k]);
+  ORGANS.forEach(o => { fadeArrow(o.id, 0, 1, 400); });
+  if (camHooks.overview) camHooks.overview();
+  revealEnglish();
+  setStatus('Hoàn thành - đã mở tên tiếng Anh', 'ok');
+}
+$('fc-next').addEventListener('click', closeCard);
+$('fc-speak').addEventListener('click', () => speakEnglish(byId[lastFilled].en));
+$('btn-vocab').addEventListener('click', () => {
+  const box = $('vocab');
+  const collapsed = box.classList.toggle('collapsed');
+});
+
+function speakEnglish(text) {
+  if (!('speechSynthesis' in window)) return;
+  window.speechSynthesis.cancel();
+  const u = new SpeechSynthesisUtterance(text);
+  u.lang = 'en-US';
+  u.rate = 0.9;
+  window.speechSynthesis.speak(u);
+}
+
+/* ===== TỪ VỰNG GÕ CHỮ (chỉ hiện các bộ phận đã điền đúng) ===== */
+let vocabQueue = Promise.resolve();
+function typeInto(el, text, delay) {
+  return new Promise(resolve => {
+    el.classList.add('caret');
+    let i = 0;
+    (function step() {
+      el.textContent = text.slice(0, ++i);
+      if (i < text.length) setTimeout(step, delay);
+      else { el.classList.remove('caret'); resolve(); }
+    })();
+  });
+}
+function addVocab(id) {
+  const o = byId[id];
+  const item = document.createElement('div');
+  item.className = 'vocab-item';
+  item.innerHTML = '<span class="en"></span><button class="speak" type="button" aria-label="Phát âm">🔊</button> <span class="vi"></span>';
+  item.querySelector('.speak').addEventListener('click', () => speakEnglish(o.en));
+  $('vocab-body').appendChild(item);
+  const en = item.querySelector('.en');
+  const vi = item.querySelector('.vi');
+  vocabQueue = vocabQueue
+    .then(() => typeInto(en, o.en, 110))
+    .then(() => typeInto(vi, '· ' + o.vi, 80))
+    .then(() => { $('vocab-body').scrollTop = $('vocab-body').scrollHeight; });
+}
+
+function revealEnglish() {
+  ORGANS.forEach(o => {
+    const txt = slotEls[o.id].querySelector('.txt');
+    const en = document.createElement('div');
+    en.className = 'en';
+    en.textContent = o.en;
+    txt.appendChild(en);
+  });
+  $('result-list').innerHTML = ORGANS.map(o => `<li>${o.vi} - <strong>${o.en}</strong></li>`).join('');
+  $('result-block').hidden = false;
+}
+
+function updateProgress() {
+  $('count').textContent = `${placed.size} / ${N}`;
+  $('bar').style.width = `${(placed.size / N) * 100}%`;
+  $('meta-top').textContent = placed.size === N ? 'Hoàn thành' : `Đã điền ${placed.size}/${N}`;
+}
+
+function resetGame() {
+  setScene('reset');
+  split = false;
+  document.querySelectorAll('aside .block').forEach(b => b.classList.remove('gone'));
+  if (focusOpen) {
+    focusOpen = false;
+    setFocusMode(false);
+    showAllOrgans();
+    $('focus-card').hidden = true;
+    if (camHooks.overview) camHooks.overview();
+  }
+  placed.clear();
+  busy = false;
+  arrowProg = {};
+  arrowAlpha = {};
+  $('vocab-body').innerHTML = '';
+  vocabQueue = Promise.resolve();
+  order = shuffle(ORGANS.map(o => o.id));
+  ORGANS.forEach(o => {
+    const slot = slotEls[o.id];
+    slot.classList.remove('filled', 'over', 'bad');
+    slot.querySelector('.txt').textContent = '';
+    setArrowState(o.id, false);
+  });
+  $('result-block').hidden = true;
+  $('result-list').innerHTML = '';
+  setStatus('');
+  renderChips();
+  updateProgress();
+  quizMode = true;
+  quizIdx = 0;
+  layoutSlots();
+  setQuestion();
+}
+
+/* ===== TÔ SÁNG BỘ PHẬN ===== */
+function tint(id, hex, inten) {
+  (organMats[id] || []).forEach(m => { m.emissive.setHex(hex); m.emissiveIntensity = inten; });
+}
+function untint(id) {
+  (organMats[id] || []).forEach(m => { m.emissive.setHex(0x000000); m.emissiveIntensity = 0; });
+}
+function setOrganHover(id) {
+  if (id === hoverId) return;
+  if (hoverId && !placed.has(hoverId)) untint(hoverId);
+  hoverId = id;
+  if (id && !placed.has(id)) tint(id, 0x38bdf8, 0.45);
+}
+function flashOrgan(id) {
+  tint(id, 0x22c55e, 0.6);
+  setTimeout(() => untint(id), 800);
+}
+
+/* ===== NẠP THREE.JS VÀ GLTFLOADER ===== */
+function loadScript(src) {
+  return new Promise((resolve, reject) => {
+    const s = document.createElement('script');
+    s.src = src; s.async = true;
+    s.onload = resolve; s.onerror = reject;
+    document.head.appendChild(s);
+  });
+}
+
+async function loadLibs() {
+  const sets = [
+    ['https://cdn.jsdelivr.net/npm/three@0.128.0/build/three.min.js',
+     'https://cdn.jsdelivr.net/npm/three@0.128.0/examples/js/controls/OrbitControls.js',
+     'https://cdn.jsdelivr.net/npm/three@0.128.0/examples/js/loaders/GLTFLoader.js'],
+    ['https://unpkg.com/three@0.128.0/build/three.min.js',
+     'https://unpkg.com/three@0.128.0/examples/js/controls/OrbitControls.js',
+     'https://unpkg.com/three@0.128.0/examples/js/loaders/GLTFLoader.js']
+  ];
+  for (const [three, controls, gltf] of sets) {
+    try {
+      if (!window.THREE) await loadScript(three);
+      if (window.THREE && !window.THREE.OrbitControls) await loadScript(controls);
+      if (window.THREE && !window.THREE.GLTFLoader) await loadScript(gltf);
+      if (window.THREE && window.THREE.OrbitControls && window.THREE.GLTFLoader) return true;
+    } catch (e) {}
+  }
+  return false;
+}
+
+function showFallback(msg) {
+  const f = $('fallback');
+  f.textContent = msg;
+  f.style.display = 'flex';
+}
+
+/* ===== KHỞI TẠO 3D ===== */
+async function init3D() {
+  const ok = await loadLibs();
+  if (!ok) {
+    showFallback('Không tải được Three.js. Kiểm tra kết nối mạng hoặc bật WebGL trên trình duyệt.');
+    return;
+  }
+  const THREE = window.THREE;
+  const canvas = $('three-canvas');
+  const viewport = $('viewport');
+
+  const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, alpha: true });
+  renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+  renderer.outputEncoding = THREE.sRGBEncoding;
+
+  const scene = new THREE.Scene();
+  const camera = new THREE.PerspectiveCamera(42, 1, 0.1, 200);
+  camera.position.set(...CAM_PRESETS.front.pos);
+  camRef = camera;
+
+  const controls = new THREE.OrbitControls(camera, canvas);
+  controls.enableDamping = true;
+  controls.dampingFactor = 0.065;
+  controls.minDistance = 2.5;
+  controls.maxDistance = 40;
+  controls.target.set(...CAM_PRESETS.front.target);
+  controls.autoRotate = autoOn;
+  controls.autoRotateSpeed = 1.2;
+  controls.update();
+
+  let camAnim = false, targetPos = null, targetLook = null, idleTimer = null;
+  controls.addEventListener('start', () => {
+    camAnim = false;
+    controls.autoRotate = false;
+    clearTimeout(idleTimer);
+  });
+  controls.addEventListener('end', () => {
+    clearTimeout(idleTimer);
+    idleTimer = setTimeout(() => { if (autoOn) controls.autoRotate = true; }, 2000);
+  });
+
+  scene.add(new THREE.HemisphereLight(0xffffff, 0x334155, 1.0));
+  const key = new THREE.DirectionalLight(0xffffff, 1.1);
+  key.position.set(6, 10, 12);
+  scene.add(key);
+  const rim = new THREE.DirectionalLight(0x38bdf8, 0.5);
+  rim.position.set(-8, -3, -10);
+  scene.add(rim);
+
+  const grid = new THREE.GridHelper(16, 20, 0x94a3b8, 0xcbd5e1);
+  grid.position.y = -5.4;
+  grid.material.transparent = true;
+  grid.material.opacity = 0.35;
+  scene.add(grid);
+
+  /* ----- Nạp GLB ----- */
+  const loader = new THREE.GLTFLoader();
+  let currentRoot = null;
+
+  function loadModel(url) {
+  loader.load(
+    url,
+    gltf => {
+      if (currentRoot) { scene.remove(currentRoot); currentRoot = null; }
+      organMeshes = [];
+      Object.keys(organMats).forEach(k => delete organMats[k]);
+      Object.keys(anchors).forEach(k => delete anchors[k]);
+
+      const root = gltf.scene;
+      root.updateMatrixWorld(true);
+
+      let src = null;
+      root.traverse(o => { if (o.isMesh && !src) src = o; });
+      if (!src) { showFallback('File GLB không có mesh.'); return; }
+
+      src.updateMatrix();
+      const parent = src.parent;
+      const geom = src.geometry;
+      const index = geom.index.array;
+
+      // Gom chỉ số tam giác theo nhãn
+      const groups = {};
+      for (let t = 0; t < LABELS.length; t++) {
+        const c = LABELS[t];
+        (groups[c] = groups[c] || []).push(index[3 * t], index[3 * t + 1], index[3 * t + 2]);
+      }
+
+      function makeMesh(indices, material) {
+        const g = new THREE.BufferGeometry();
+        Object.keys(geom.attributes).forEach(name => g.setAttribute(name, geom.attributes[name]));
+        g.setIndex(new THREE.BufferAttribute(new Uint32Array(indices), 1));
+        const m = new THREE.Mesh(g, material);
+        m.matrix.copy(src.matrix);
+        m.matrix.decompose(m.position, m.quaternion, m.scale);
+        m.matrixAutoUpdate = true;
+        return m;
+      }
+
+      // Phần ngữ cảnh (không bấm được), mờ nhẹ
+      if (groups['-']) {
+        const mat = src.material.clone();
+        mat.transparent = true;
+        mat.opacity = 0.3;
+        mat.depthWrite = false;
+        mat.side = THREE.DoubleSide;
+        contextMesh = makeMesh(groups['-'], mat);
+        parent.add(contextMesh);
+      }
+
+      // Từng cơ quan có vật liệu riêng để tô sáng độc lập
+      ORGANS.forEach(o => {
+        if (!groups[o.code]) return;
+        const mat = src.material.clone();
+        mat.side = THREE.DoubleSide;
+        mat.emissive = new THREE.Color(0x000000);
+        mat.emissiveIntensity = 0;
+        organMats[o.id] = [mat];
+        const m = makeMesh(groups[o.code], mat);
+        m.userData.organId = o.id;
+        parent.add(m);
+        organMeshes.push(m);
+      });
+
+      parent.remove(src);
+      scene.add(root);
+      currentRoot = root;
+
+      // Căn giữa và thu về kích thước vừa khung
+      root.updateMatrixWorld(true);
+      const box = new THREE.Box3().setFromObject(root);
+      const size = box.getSize(new THREE.Vector3());
+      const center = box.getCenter(new THREE.Vector3());
+      const s = 10 / Math.max(size.x, size.y, size.z);
+      root.scale.setScalar(s);
+      root.position.copy(center).multiplyScalar(-s);
+      root.updateMatrixWorld(true);
+
+      // Tâm từng cơ quan để vẽ mũi tên
+      // Tâm = trung bình các đỉnh thực sự thuộc bộ phận (Box3 sẽ tính cả toàn mô hình vì các mesh dùng chung vertex)
+      ORGANS.forEach(o => {
+        const m = organMeshes.find(x => x.userData.organId === o.id);
+        if (!m) return;
+        m.updateMatrixWorld(true);
+        const idxArr = m.geometry.index.array;
+        const posAttr = m.geometry.attributes.position;
+        const sum = new THREE.Vector3();
+        const v = new THREE.Vector3();
+        for (let i = 0; i < idxArr.length; i++) {
+          v.fromBufferAttribute(posAttr, idxArr[i]);
+          sum.add(v);
+        }
+        sum.divideScalar(idxArr.length);
+        // Lấy đỉnh thật của bộ phận gần tâm nhất, để mũi tên không rơi vào khoảng trống (ví dụ lòng ruột già hình vòng)
+        let best = null;
+        if (o.pick === 'top' || o.pick === 'bottom') {
+          // Đỉnh cao nhất / thấp nhất theo trục dọc của mô hình (trục z trong dữ liệu gốc)
+          let bestZ = o.pick === 'top' ? -Infinity : Infinity;
+          for (let i = 0; i < idxArr.length; i++) {
+            v.fromBufferAttribute(posAttr, idxArr[i]);
+            if ((o.pick === 'top' && v.z > bestZ) || (o.pick === 'bottom' && v.z < bestZ)) {
+              bestZ = v.z;
+              best = v.clone();
+            }
+          }
+        } else {
+          // Đỉnh thật gần tâm nhất, để mũi tên không rơi vào khoảng trống
+          let bestD = Infinity;
+          for (let i = 0; i < idxArr.length; i++) {
+            v.fromBufferAttribute(posAttr, idxArr[i]);
+            const d = v.distanceToSquared(sum);
+            if (d < bestD) { bestD = d; best = v.clone(); }
+          }
+        }
+        anchors[o.id] = best.applyMatrix4(m.matrixWorld);
+      });
+
+      // Raycast chọn bộ phận
+      const raycaster = new THREE.Raycaster();
+      const pointer = new THREE.Vector2();
+      pick = (x, y) => {
+        const rect = canvas.getBoundingClientRect();
+        if (x < rect.left || x > rect.right || y < rect.top || y > rect.bottom) return null;
+        pointer.x = ((x - rect.left) / rect.width) * 2 - 1;
+        pointer.y = -((y - rect.top) / rect.height) * 2 + 1;
+        raycaster.setFromCamera(pointer, camera);
+        const hits = raycaster.intersectObjects(organMeshes, false);
+        return hits.length ? hits[0].object.userData.organId : null;
+      };
+      if (quizMode) setQuestion();
+    },
+    undefined,
+    () => showFallback('Không mở được mô hình. Nếu chạy trên máy, hãy đặt digestive_system.glb cạnh file HTML và mở qua máy chủ cục bộ (ví dụ: python -m http.server), hoặc chọn file .glb bằng nút bên phải.')
+  );
+  }
+
+  loadModel('digestive_system.glb');
+
+  let camTween = null;
+  function moveCamTo(pos, look, dur) {
+    controls.enableDamping = false;
+    return new Promise(res => {
+      camTween = { t0: performance.now(), dur, fromP: camera.position.clone(), fromL: controls.target.clone(), toP: pos, toL: look, res };
+    });
+  }
+  function rampAutoRotate() {
+    controls.autoRotate = autoOn;
+    controls.autoRotateSpeed = 0;
+    tweenValue(1000, k => { controls.autoRotateSpeed = 1.2 * k; });
+  }
+  camHooks.focus = id => {
+    const a = anchors[id];
+    if (!a) return Promise.resolve();
+    const dir = camera.position.clone().sub(controls.target).normalize();
+    const pos = a.clone().add(dir.multiplyScalar(4.5));
+    return moveCamTo(pos, a.clone(), 500);
+  };
+  camHooks.zoomArea = id => {
+    const a = anchors[id];
+    if (!a) return Promise.resolve();
+    const dir = camera.position.clone().sub(controls.target).normalize();
+    const pos = a.clone().add(dir.multiplyScalar(11));
+    return moveCamTo(pos, a.clone(), 500);
+  };
+  camHooks.overview = () => moveCamTo(
+    new THREE.Vector3(...CAM_PRESETS.front.pos),
+    new THREE.Vector3(...CAM_PRESETS.front.target),
+    500
+  );
+
+  /* ----- Góc nhìn và tự quay ----- */
+  function setCameraPreset(key) {
+    const p = CAM_PRESETS[key];
+    if (!p) return;
+    autoOn = false;
+    controls.autoRotate = false;
+    updateAutoBtn();
+    targetPos = new THREE.Vector3(...p.pos);
+    targetLook = new THREE.Vector3(...p.target);
+    camAnim = true;
+    document.querySelectorAll('.cam-btn').forEach(b => b.classList.toggle('active', b.dataset.cam === key));
+  }
+  document.querySelectorAll('.cam-btn').forEach(b => b.addEventListener('click', () => setCameraPreset(b.dataset.cam)));
+
+  function updateAutoBtn() {
+    $('btn-auto').textContent = autoOn ? 'Tự quay: BẬT' : 'Tự quay: TẮT';
+    $('btn-auto').classList.toggle('active', autoOn);
+  }
+  $('btn-auto').addEventListener('click', () => {
+    autoOn = !autoOn;
+    controls.autoRotate = autoOn;
+    updateAutoBtn();
+  });
+  $('btn-reset-view').addEventListener('click', () => {
+    autoOn = true;
+    setCameraPreset('front');
+    updateAutoBtn();
+    setTimeout(rampAutoRotate, 1200);
+  });
+  updateAutoBtn();
+
+  /* ----- Kích thước ----- */
+  function handleResize() {
+    const w = viewport.clientWidth, h = viewport.clientHeight;
+    if (!w || !h) return;
+    camera.aspect = w / h;
+    camera.updateProjectionMatrix();
+    renderer.setSize(w, h, false);
+  }
+  handleResize();
+  window.addEventListener('resize', handleResize);
+
+  /* ----- Vòng lặp ----- */
+  function animate() {
+    requestAnimationFrame(animate);
+    if (camAnim && targetPos && targetLook) {
+      camera.position.lerp(targetPos, 0.08);
+      controls.target.lerp(targetLook, 0.08);
+      if (camera.position.distanceTo(targetPos) < 0.04) {
+        camAnim = false;
+        if (focusOpen || quizMode) controls.autoRotate = true;
+      }
+    }
+    controls.update();
+    if (camTween) {
+      const k = Math.min(1, (performance.now() - camTween.t0) / camTween.dur);
+      const e = easeInOut(k);
+      camera.position.lerpVectors(camTween.fromP, camTween.toP, e);
+      controls.target.lerpVectors(camTween.fromL, camTween.toL, e);
+      if (k >= 1) { const r = camTween.res; camTween = null; controls.enableDamping = true; r(); }
+    }
+    renderer.render(scene, camera);
+    updateOverlay();
+    if (trace) recordFrame();
+  }
+  animate();
+
+  /* ----- Kéo thả hỗ trợ tô sáng qua pick ----- */
+  window.__pick = (x, y) => pick(x, y);
+}
+
+/* ===== KHỞI ĐỘNG ===== */
+$('btn-reset-game').addEventListener('click', resetGame);
+buildSlots();
+resetGame();
+init3D();
+</script>
+</body>
+</html>
