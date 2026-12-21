@@ -155,6 +155,7 @@
       <div class="spinner"></div>
       <div class="ld-text" id="ld-text">Đang tải thư viện...</div>
       <div class="ld-bar"><div id="ld-fill"></div></div>
+      <button class="btn" id="ld-low" type="button">Dùng bản Low (nhẹ hơn)</button>
     </div>
 
     <svg id="overlay">
@@ -555,7 +556,7 @@ function isolateOrgan(id) {
     }
   });
   if (contextMesh) fadeMesh(contextMesh, contextMesh.material.opacity, 0, 350, () => { contextMesh.visible = false; });
-  skinMeshes.forEach(m => fadeMesh(m, m.material.opacity, 0, 350, () => { m.visible = false; }));
+  skinMeshes.forEach(m => fadeMesh(m, m.material.opacity, 0.05, 350));
 }
 function showAllOrgans() {
   organMeshes.forEach(m => {
@@ -566,7 +567,7 @@ function showAllOrgans() {
     contextMesh.visible = true;
     fadeMesh(contextMesh, contextMesh.material.opacity, 0.3, 350);
   }
-  skinMeshes.forEach(m => { m.visible = true; fadeMesh(m, m.material.opacity, 0.18, 350); });
+  skinMeshes.forEach(m => fadeMesh(m, m.material.opacity, 0.18, 350));
 }
 
 async function answerSequence(id) {
@@ -922,10 +923,8 @@ async function init3D() {
   const loader = new THREE.GLTFLoader();
   let currentRoot = null;
 
-  function loadModel(url) {
-  loader.load(
-    url,
-    gltf => {
+  let loadToken = 0, loadCtrl = null;
+  function applyModel(gltf) {
       hideLoading();
       if (currentRoot) { scene.remove(currentRoot); currentRoot = null; }
       organMeshes = [];
@@ -1063,18 +1062,49 @@ async function init3D() {
         return hits.length ? hits[0].object.userData.organId : null;
       };
       if (quizMode) setQuestion();
-    },
-    xhr => {
-      if (xhr.lengthComputable) {
-        const pct = Math.round(xhr.loaded / xhr.total * 100);
-        setLoading(xhr.loaded / xhr.total * 100, `Đang tải mô hình... ${pct}%`);
-      } else {
-        setLoading(null, 'Đang tải mô hình...');
-      }
-    },
-    () => { hideLoading(); showFallback('Không mở được mô hình. Nếu chạy trên máy, hãy đặt digestive_system.glb cạnh file HTML và mở qua máy chủ cục bộ (ví dụ: python -m http.server),.'); }
-  );
   }
+
+  function loadModel(url) {
+    const token = ++loadToken;
+    if (loadCtrl) loadCtrl.abort();
+    loadCtrl = new AbortController();
+    $('ld-low').style.display = url.includes('_low') ? 'none' : '';
+    setLoading(null, 'Đang tải mô hình...');
+    fetch(url, { signal: loadCtrl.signal })
+      .then(async res => {
+        if (!res.ok) throw new Error('HTTP ' + res.status);
+        const total = parseInt(res.headers.get('content-length') || '0', 10);
+        const reader = res.body.getReader();
+        const chunks = [];
+        let loaded = 0;
+        for (;;) {
+          const { done, value } = await reader.read();
+          if (done || token !== loadToken) break;
+          chunks.push(value);
+          loaded += value.length;
+          if (total) {
+            const pct = Math.min(100, loaded / total * 100);
+            setLoading(pct, `Đang tải mô hình... ${Math.round(pct)}%`);
+          } else {
+            setLoading(null, 'Đang tải mô hình...');
+          }
+        }
+        if (token !== loadToken) return;
+        const all = new Uint8Array(loaded);
+        let o = 0;
+        chunks.forEach(c => { all.set(c, o); o += c.length; });
+        loader.parse(all.buffer, '', gltf => { if (token === loadToken) applyModel(gltf); }, () => {
+          hideLoading();
+          showFallback('Không mở được mô hình.');
+        });
+      })
+      .catch(err => {
+        if (err.name === 'AbortError' || token !== loadToken) return;
+        hideLoading();
+        showFallback('Không tải được mô hình. Nếu chạy trên máy, hãy mở qua máy chủ cục bộ (ví dụ: python -m http.server).');
+      });
+  }
+  $('ld-low').addEventListener('click', () => loadModel('digestive_system_low.glb'));
 
   loadModel('digestive_system.glb');
 
