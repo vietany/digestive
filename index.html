@@ -138,12 +138,14 @@
   .en-text { flex:1; min-width:0; overflow-wrap:anywhere; }
   .en-line .speak { flex-shrink:0; margin-left:0; }
   .en-speak { font-weight:600; color:var(--accent-d); }
+  .back-btn { position:absolute; left:12px; bottom:12px; z-index:8; display:none; }
+  .back-btn.show { display:inline-block; }
 </style>
 </head>
 <body>
 
 <header>
-  <div class="title">Hệ tiêu hoá</div>
+  <div class="title">HỆ TIÊU HOÁ (DIGESTIVE SYSTEM)</div>
   <div class="meta" id="meta-top" style="display:none">Đã điền 0/8</div>
 </header>
 
@@ -177,6 +179,8 @@
     </div>
 
 
+
+    <button class="btn back-btn" id="btn-back" type="button">Quay lại</button>
 
     <div id="focus-card" hidden>
       <div id="fc-vi"></div>
@@ -270,6 +274,7 @@ let hoverId = null;
 let drag = null;
 let pick = () => null;
 let focusOpen = false;
+let finished = false;
 let contextMesh = null;
 let skinMeshes = [];
 let quizMode = false;
@@ -348,6 +353,19 @@ function shuffle(arr) {
 function setStatus(text, kind = '') { const s = $('status'); s.textContent = text; s.className = kind; }
 
 /* ===== Ô NHÃN VÀ MŨI TÊN ===== */
+function zoomToOrgan(id) {
+  $('btn-back').classList.add('show');
+  setFocusMode(true);            // ẩn nhãn, mũi tên, thanh bên, thanh nút
+  isolateOrgan(id);              // chỉ giữ bộ phận được chọn
+  if (camHooks.focusCenter) camHooks.focusCenter(id);
+}
+$('btn-back').addEventListener('click', () => {
+  $('btn-back').classList.remove('show');
+  setFocusMode(false);
+  showAllOrgans();
+  if (camHooks.overview) camHooks.overview();
+});
+
 function buildSlots() {
   LAYOUT_ALL().forEach(id => {
     const idx = ORGANS.findIndex(o => o.id === id) + 1;
@@ -355,6 +373,10 @@ function buildSlots() {
     el.className = 'slot';
     el.dataset.id = id;
     el.innerHTML = `<span class="idx">${String(idx).padStart(2, '0')}</span><span class="txt"></span>`;
+    el.addEventListener('click', e => {
+      if (!finished || busy || e.target.closest('.speak')) return;
+      zoomToOrgan(id);
+    });
     $('slots').appendChild(el);
     slotEls[id] = el;
   });
@@ -557,7 +579,6 @@ function isolateOrgan(id) {
     }
   });
   if (contextMesh) fadeMesh(contextMesh, contextMesh.material.opacity, 0, 350, () => { contextMesh.visible = false; });
-  skinMeshes.forEach(m => fadeMesh(m, m.material.opacity, 0.05, 350));
 }
 function showAllOrgans() {
   organMeshes.forEach(m => {
@@ -648,6 +669,7 @@ function setQuestion() {
 
 function finishQuiz() {
   setScene('finish');
+  finished = true;
   quizMode = false;
   $('viewport').classList.remove('quiz');
   QUIZ.forEach(id => slotEls[id].classList.remove('active'));
@@ -775,6 +797,8 @@ function updateProgress() {
 
 function resetGame() {
   setScene('reset');
+  finished = false;
+  $('btn-back').classList.remove('show');
   split = false;
   document.querySelectorAll('aside .block:not(#progress-block):not(#vocab-block)').forEach(b => b.classList.remove('gone'));
   $('vocab-block').classList.add('gone');
@@ -1134,6 +1158,12 @@ async function init3D() {
     const dir = camera.position.clone().sub(controls.target).normalize();
     const pos = a.clone().add(dir.multiplyScalar(11));
     return moveCamTo(pos, a.clone(), 500);
+  };
+  camHooks.focusCenter = id => {
+    const a = anchors[id];
+    if (!a) return Promise.resolve();
+    const dir = camera.position.clone().sub(controls.target).normalize();
+    return moveCamTo(a.clone().add(dir.multiplyScalar(4.5)), a.clone(), 600);
   };
   camHooks.overview = () => moveCamTo(
     new THREE.Vector3(...CAM_PRESETS.front.pos),
