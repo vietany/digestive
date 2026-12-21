@@ -140,6 +140,9 @@
   .en-speak { font-weight:600; color:var(--accent-d); }
   .back-btn { position:absolute; left:12px; bottom:12px; z-index:8; display:none; }
   .back-btn.show { display:inline-block; }
+  #diag { display:none; max-width:min(720px,92%); max-height:34vh; overflow:auto; margin:0; padding:12px 16px; background:#fff;
+    border:1px solid #cfe3e0; border-radius:12px; font:14px/1.5 ui-monospace,Consolas,monospace; color:#0f3d3a; white-space:pre-wrap; text-align:left; user-select:text; }
+  #diag.show { display:block; }
 </style>
 </head>
 <body>
@@ -158,6 +161,7 @@
       <div class="ld-text" id="ld-text">Đang tải thư viện...</div>
       <div class="ld-bar"><div id="ld-fill"></div></div>
       <button class="btn" id="ld-low" type="button">Dùng bản Low (nhẹ hơn)</button>
+      <pre id="diag"></pre>
     </div>
 
     <svg id="overlay">
@@ -283,6 +287,7 @@ const UV_NOSE = [[2962, 3431, 2418, 2641], [2967, 3430, 2202, 2419]];
 const UV_SALIVARY = [[2140, 2514, 110, 297], [2577, 2979, 70, 296]];
 function uvMatch(b, r) { return b.every((x, i) => Math.abs(x - r[i]) <= 40); }
 function classifyTriangles(geom) {
+  if (!geom.attributes.uv) throw new Error('mesh không có TEXCOORD_0 (UV) nên không gán được bộ phận');
   const P = geom.attributes.position.array;
   const UV = geom.attributes.uv.array;
   const I = geom.index.array;
@@ -347,6 +352,77 @@ function classifyTriangles(geom) {
   }
   for (let t = 0; t < nTri; t++) if (labels[t] === 'K') labels[t] = '-';
   return labels;
+}
+
+let diagLines = [];
+function diagLog(s) {
+  diagLines.push(s);
+  console.log('[mô hình] ' + s);
+  $('diag').textContent = diagLines.join('\n');
+}
+function diagReset() {
+  diagLines = [];
+  $('diag').textContent = '';
+  $('diag').classList.remove('show');
+}
+function loadFailed(stage, err) {
+  diagLog(`✗ Lỗi ở bước: ${stage}`);
+  diagLog('  Chi tiết: ' + (err && err.message ? err.message : String(err)));
+  if (err && err.stack) console.error(err);
+  $('ld-text').textContent = 'Lỗi tải mô hình (xem chi tiết bên dưới)';
+  $('ld-text').style.color = '#b91c1c';
+  $('ld-fill').parentNode.style.display = 'none';
+  $('diag').classList.add('show');
+  $('loading').classList.remove('hide');
+}
+// Kiểm tra cấu trúc file GLB trước khi đưa cho GLTFLoader
+function inspectGLB(buf) {
+  const lines = [];
+  let ok = true;
+  if (buf.byteLength < 20) return { ok: false, lines: [`✗ File quá nhỏ (${buf.byteLength} byte), không phải GLB`] };
+  const dv = new DataView(buf);
+  const magic = String.fromCharCode(dv.getUint8(0), dv.getUint8(1), dv.getUint8(2), dv.getUint8(3));
+  if (magic !== 'glTF') {
+    const head = new TextDecoder().decode(new Uint8Array(buf, 0, Math.min(80, buf.byteLength))).replace(/\s+/g, ' ');
+    lines.push(`✗ Không phải file GLB. Đầu file: "${head}"`);
+    if (head.includes('git-lfs')) lines.push('  → Đây là file con trỏ Git LFS, không phải mô hình thật. Upload file thật lên GitHub, không dùng LFS.');
+    else if (head.trim().startsWith('<')) lines.push('  → Máy chủ trả về trang HTML, thường là lỗi 404 hoặc sai đường dẫn.');
+    return { ok: false, lines };
+  }
+  const version = dv.getUint32(4, true);
+  const declared = dv.getUint32(8, true);
+  lines.push(`✓ Magic glTF, version ${version}`);
+  if (version !== 2) { ok = false; lines.push('✗ Chỉ hỗ trợ glTF version 2'); }
+  if (declared !== buf.byteLength) { ok = false; lines.push(`✗ Độ dài khai báo ${declared} khác kích thước thực ${buf.byteLength}: file có thể bị cắt khi upload`); }
+  else lines.push(`✓ Độ dài file khớp (${buf.byteLength} byte)`);
+  const jsonLen = dv.getUint32(12, true);
+  const jsonType = dv.getUint32(16, true);
+  if (jsonType !== 0x4E4F534A) { ok = false; lines.push('✗ Chunk JSON đầu tiên không đúng định dạng'); return { ok, lines }; }
+  let j;
+  try {
+    j = JSON.parse(new TextDecoder().decode(new Uint8Array(buf, 20, jsonLen)));
+  } catch (e) {
+    return { ok: false, lines: lines.concat([`✗ JSON của glTF bị lỗi: ${e.message}`]) };
+  }
+  const used = j.extensionsUsed || [];
+  const req = j.extensionsRequired || [];
+  lines.push(`• extensionsUsed: ${used.join(', ') || '(không)'}`);
+  lines.push(`• extensionsRequired: ${req.join(', ') || '(không)'}`);
+  if (req.some(x => x.includes('draco'))) { ok = false; lines.push('✗ Mô hình nén bằng Draco, trang chưa hỗ trợ. Xuất lại không nén Draco.'); }
+  if (req.some(x => x.includes('meshopt'))) { ok = false; lines.push('✗ Mô hình nén bằng EXT_meshopt, trang chưa hỗ trợ. Xuất lại không nén meshopt.'); }
+  const meshes = j.meshes || [];
+  let tris = 0, noUV = 0;
+  meshes.forEach(m => m.primitives.forEach(p => {
+    if (!p.attributes || !('TEXCOORD_0' in p.attributes)) noUV++;
+    if (p.indices !== undefined) tris += j.accessors[p.indices].count / 3;
+  }));
+  lines.push(`• meshes: ${meshes.length}, nodes: ${(j.nodes || []).length}, textures: ${(j.textures || []).length}, images: ${(j.images || []).length}`);
+  lines.push(`• tổng tam giác: ${Math.round(tris)}`);
+  if (meshes.length === 0) { ok = false; lines.push('✗ File không có mesh nào'); }
+  const totalPrims = meshes.reduce((s, m) => s + m.primitives.length, 0);
+  if (noUV && noUV === totalPrims) { ok = false; lines.push('✗ Không primitive nào có TEXCOORD_0: không gán được bộ phận theo texture'); }
+  else if (noUV) lines.push(`• ${noUV} primitive không có TEXCOORD_0 (bình thường với viền da, không phải bộ phận)`);
+  return { ok, lines };
 }
 function easeInOut(k) { return k < 0.5 ? 2 * k * k : 1 - Math.pow(-2 * k + 2, 2) / 2; }
 function tweenValue(dur, fn) {
@@ -1038,6 +1114,10 @@ async function init3D() {
 
       // Gom chỉ số tam giác theo nhãn
       const LABELS = classifyTriangles(geom);
+      const cc = {};
+      LABELS.forEach(l => { cc[l] = (cc[l] || 0) + 1; });
+      diagLog('• Tam giác theo nhãn: ' + JSON.stringify(cc));
+      if (!cc.M && !cc.G) diagLog('⚠ Không tìm thấy vùng texture của các bộ phận: kiểm tra UV của mô hình');
       const groups = {};
       for (let t = 0; t < LABELS.length; t++) {
         const c = LABELS[t];
@@ -1162,11 +1242,28 @@ async function init3D() {
     const token = ++loadToken;
     if (loadCtrl) loadCtrl.abort();
     loadCtrl = new AbortController();
+    diagReset();
+    $('ld-text').style.color = '';
+    $('ld-fill').parentNode.style.display = '';
     $('ld-low').style.display = url.includes('_low') ? 'none' : '';
+    const abs = new URL(url, location.href).href;
+    diagLog(`Đang tải: ${abs}`);
     setLoading(null, 'Đang tải mô hình...');
-    fetch(url, { signal: loadCtrl.signal })
+    let stage = 'kết nối tới máy chủ';
+    fetch(url, { signal: loadCtrl.signal, cache: 'no-store' })
       .then(async res => {
-        if (!res.ok) throw new Error('HTTP ' + res.status);
+        stage = 'nhận phản hồi HTTP';
+        diagLog(`HTTP ${res.status} ${res.statusText || ''}`.trim());
+        if (res.url && res.url !== abs) diagLog(`Chuyển hướng tới: ${res.url}`);
+        diagLog(`Content-Type: ${res.headers.get('content-type') || '(không có)'}`);
+        diagLog(`Content-Length: ${res.headers.get('content-length') || '(không có)'}   Content-Encoding: ${res.headers.get('content-encoding') || '(không có)'}`);
+        if (!res.ok) {
+          const hint = res.status === 404
+            ? 'không tìm thấy file. Kiểm tra tên (phân biệt hoa thường, có đuôi _low) và vị trí (cùng thư mục với index.html)'
+            : 'máy chủ từ chối yêu cầu';
+          throw new Error(`HTTP ${res.status}: ${hint}`);
+        }
+        stage = 'đọc dữ liệu tải về';
         const total = parseInt(res.headers.get('content-length') || '0', 10);
         const reader = res.body.getReader();
         const chunks = [];
@@ -1187,18 +1284,28 @@ async function init3D() {
         const all = new Uint8Array(loaded);
         let o = 0;
         chunks.forEach(c => { all.set(c, o); o += c.length; });
+        diagLog(`Đã đọc ${loaded} byte${total ? ` (Content-Length ${total})` : ''}`);
+        if (total && loaded !== total) diagLog('  (khác Content-Length: thường do máy chủ nén gzip, không phải lỗi)');
+        stage = 'kiểm tra cấu trúc file GLB';
+        const info = inspectGLB(all.buffer);
+        info.lines.forEach(diagLog);
+        if (!info.ok) throw new Error('file GLB không hợp lệ (xem các dòng ✗ ở trên)');
+        stage = 'đọc glTF bằng GLTFLoader';
         loader.parse(all.buffer, '', gltf => {
           if (token !== loadToken) return;
-          try { applyModel(gltf); } catch (e) { console.error(e); hideLoading(); showFallback('Lỗi hiển thị mô hình: ' + e.message); }
-        }, () => {
-          hideLoading();
-          showFallback('Không mở được mô hình.');
-        });
+          diagLog('✓ GLTFLoader đọc xong');
+          stage = 'dựng mô hình 3D và gán bộ phận';
+          try {
+            applyModel(gltf);
+            diagLog('✓ Hoàn tất');
+          } catch (e) {
+            loadFailed(stage, e);
+          }
+        }, e => { if (token === loadToken) loadFailed(stage, e); });
       })
       .catch(err => {
         if (err.name === 'AbortError' || token !== loadToken) return;
-        hideLoading();
-        showFallback('Không tải được mô hình. Nếu chạy trên máy, hãy mở qua máy chủ cục bộ (ví dụ: python -m http.server).');
+        loadFailed(stage, err);
       });
   }
   $('ld-low').addEventListener('click', () => loadModel('digestive_system_low.glb'));
